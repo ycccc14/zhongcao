@@ -18,5 +18,6 @@ export const CFG = {
   tiles: dev.tiles || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
   // ODbL: credit "OpenStreetMap contributors" with a link to the copyright page.
   tilesAttr: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+  backupPartBytes: dev.helper && dev.backupPartBytes > 0 ? dev.backupPartBytes : 0, // tests only: split backups sooner
   isDev: !!dev.helper,
 };

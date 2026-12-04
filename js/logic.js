@@ -420,6 +420,23 @@ export function normalizeTool(t) {
 
 export const BACKUP_STORES = ['food', 'nails', 'edits', 'places'];
 export const BACKUP_MAX_BYTES = 500 * 1024 * 1024;
+// Export splits into files of at most this size (well under the import limit), so a phone can read each one back:
+// importing holds a whole file in memory at once. A part only goes over this if a single picture is bigger.
+export const BACKUP_PART_BYTES = 100 * 1024 * 1024;
+
+// '种草本备份-2026-12-02.json', or with parts: '种草本备份-2026-12-02-第1份共3份.json'. date is a local 'YYYY-MM-DD'.
+export function backupName(date, part, parts) {
+  return parts > 1 ? `种草本备份-${date}-第${part}份共${parts}份.json` : `种草本备份-${date}.json`;
+}
+
+// Part numbers of a split backup not imported yet (got: part numbers imported so far).
+export function missingParts(parts, got) {
+  const have = new Set(got || []);
+  const out = [];
+  for (let i = 1; i <= parts; i++) if (!have.has(i)) out.push(i);
+  return out;
+}
+const partNo = (x, max) => (Number.isInteger(x) && x >= 1 && x <= max ? x : 0);
 const isId = (x) => typeof x === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(x); // what uid() makes; ids go into the page as-is
 const isObj = (x) => x != null && typeof x === 'object' && !Array.isArray(x);
 const numOrNull = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
@@ -450,11 +467,14 @@ function cleanRecord(store, r) {
   return x;
 }
 
-// Returns { food, nails, edits, places, images, skipped }; throws if it isn't a 种草本 backup at all.
+// Returns { food, nails, edits, places, images, skipped, at, part, parts }; throws if it isn't a 种草本 backup at all.
+// part/parts: which file of a split backup this is (1 of 1 for older single-file backups).
 export function cleanBackup(data) {
   if (!isObj(data) || data.app !== 'zhongcao') throw new Error('这不是种草本的备份文件');
   let skipped = 0;
-  const out = { images: [] };
+  const parts = partNo(data.parts, 999) || 1;
+  const out = { images: [], at: numOrNull(data.at), parts, part: partNo(data.part, parts) || 1 };
+  if (parts > 1 && !out.at) { out.parts = 1; out.part = 1; } // parts can't be matched up without the backup's time
   for (const im of Array.isArray(data.images) ? data.images : []) {
     if (!isObj(im) || !isId(im.id) || typeof im.full !== 'string' || !IMAGE_DATA.test(im.full)) { skipped++; continue; }
     out.images.push({ id: im.id, w: numOrNull(im.w), h: numOrNull(im.h), at: numOrNull(im.at), full: im.full, thumb: typeof im.thumb === 'string' && IMAGE_DATA.test(im.thumb) ? im.thumb : '' });

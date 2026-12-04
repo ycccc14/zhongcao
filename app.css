@@ -96,6 +96,8 @@ html, body, main { overflow-x: clip; max-width: 100%; }
 .btn.danger { background: var(--danger); color: #fff; }
 .btn.ghost.danger { background: transparent; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); }
 .btn.wide { display: flex; width: 100%; margin: 10px 0; }
+.btn:disabled { opacity: .55; }
+.bk-files .btn.wide { margin: 8px 0; }
 .btn, .chip, .fcard, .nail, .ecard, .item, .icon-btn, .add-btn, .tab, .g-item, .seg button, .link-btn, .banner { transition: transform .2s var(--ease-out), background-color .2s ease, color .2s ease, opacity .2s ease; }
 .btn:active, .chip:active, .item:active, .icon-btn:active, .add-btn:active, .seg button:active, .banner:active { transform: scale(.96); }
 .fcard:active, .nail:active, .ecard:active, .g-item:active { transform: scale(.98); }
