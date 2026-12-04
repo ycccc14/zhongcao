@@ -438,6 +438,7 @@ export function openForm(rec, _unused, after) {
 // The editable fields. opts.pics (review: pictures to choose from), opts.existing (edit: manage saved images).
 function foodFormFields(slot, rec, opts) {
   const r = JSON.parse(JSON.stringify(rec));
+  if (!r.price || typeof r.price !== 'object') r.price = {};
   const dishesText = (r.dishes || []).map((d) => [d.star ? '★' : '', d.name, d.price ? ` | ${d.price}` : '', d.note ? ` | ${d.note}` : ''].join('')).join('\n');
   slot.innerHTML = `
     ${opts.dup ? `<div class="dup"><b>可能已经收藏过：「${esc(opts.dup.name)}」</b><label><input type="checkbox" class="merge" checked> 合并到那一条（照片、菜单、优惠会加进去）</label></div>` : ''}
@@ -450,7 +451,7 @@ function foodFormFields(slot, rec, opts) {
     <div class="row gap"><label class="field grow"><span>地区/商场</span><input name="area" value="${esc(r.area)}"></label><label class="field grow"><span>城市</span><input name="city" value="${esc(r.city)}"></label></div>
     <div class="field"><span>位置</span><p class="where">${r.lat != null ? `已定位${r.geo === 'auto' ? '（按地址自动找的）' : ''}` : '未定位'}</p><button type="button" class="btn small ghost" data-a="loc">在地图上选 / 粘贴 Google Maps 链接</button></div>
     <div class="field"><span>价格</span><div class="row gap price-row"><input name="currency" value="${esc(r.price.currency)}" placeholder="RM" class="cur">
-      <input name="min" type="number" inputmode="decimal" value="${r.price.min ?? ''}" placeholder="最低"><span>–</span><input name="max" type="number" inputmode="decimal" value="${r.price.max ?? ''}" placeholder="最高">
+      <input name="min" type="number" inputmode="decimal" value="${esc(r.price.min ?? '')}" placeholder="最低"><span>–</span><input name="max" type="number" inputmode="decimal" value="${esc(r.price.max ?? '')}" placeholder="最高">
       <input name="per" value="${esc(r.price.per)}" placeholder="人均" class="per"></div></div>
     <label class="field"><span>推荐菜（一行一道：★必点 菜名 | 价格 | 备注）</span><textarea name="dishes" rows="4">${esc(dishesText)}</textarea></label>
     <div class="field"><span>优惠</span><div class="promos"></div><button type="button" class="btn small ghost" data-a="addpromo">＋ 加优惠</button></div>

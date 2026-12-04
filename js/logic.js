@@ -436,6 +436,34 @@ export function missingParts(parts, got) {
   for (let i = 1; i <= parts; i++) if (!have.has(i)) out.push(i);
   return out;
 }
+// Import can pick many files at once; each is read whole, one after another. More than this is almost surely a mistake
+// (a real split backup of ~100 MB parts would need thousands of photos), and the rest can come in another go.
+export const BACKUP_MAX_FILES = 60;
+
+// What the app remembers about the newest split backup being brought in: { at, parts, got: [part numbers] }.
+// Called after each file is stored, so a failure halfway still leaves the right list. A part of an older backup
+// than the one remembered leaves the record alone. f: { at, part, parts } from cleanBackup.
+export function rememberPart(saved, f) {
+  if (!f || !(f.parts > 1) || !f.at) return saved || null;
+  const same = saved && saved.at === f.at && Array.isArray(saved.got);
+  if (!same && saved && saved.at > f.at) return saved;
+  const got = [...new Set([...(same ? saved.got : []), f.part])].sort((a, b) => a - b);
+  return { at: f.at, parts: f.parts, got };
+}
+
+// For one import: which split backups in it are still missing parts. batch: Map at -> { parts, got } of the files
+// picked this time; saved: rememberPart's record after them (it may hold parts from earlier imports).
+// Returns [{ at, missing: [part numbers] }], newest backup first; empty when nothing is missing.
+export function splitReport(batch, saved) {
+  const out = [];
+  for (const [at, e] of batch) {
+    const got = saved && saved.at === at ? saved.got : e.got;
+    const missing = missingParts(e.parts, got);
+    if (missing.length) out.push({ at, missing });
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+
 const partNo = (x, max) => (Number.isInteger(x) && x >= 1 && x <= max ? x : 0);
 const isId = (x) => typeof x === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(x); // what uid() makes; ids go into the page as-is
 const isObj = (x) => x != null && typeof x === 'object' && !Array.isArray(x);
@@ -459,7 +487,14 @@ function cleanRecord(store, r) {
   if ('images' in x) x.images = Array.isArray(x.images) ? x.images.filter(isId) : [];
   for (const k of ['image', 'before', 'after']) if (k in x && x[k] && !isId(x[k])) x[k] = '';
   if ('sources' in x) x.sources = Array.isArray(x.sources) ? x.sources.filter(isObj).map((s) => ({ ...s, url: s.url ? webUrl(s.url) : '' })) : [];
-  if (store === 'food') delete x.routes; // saved road times: worked out again when the place is opened
+  if (store === 'food') {
+    delete x.routes; // saved road times: worked out again when the place is opened
+    // The edit form puts min/max into the page as they are: only numbers (or digits written as text) get through.
+    const p = isObj(x.price) ? x.price : {};
+    const n = (v) => (typeof v === 'string' && /^\s*\d+(\.\d+)?\s*$/.test(v) ? Number(v) : numOrNull(v));
+    const s = (v) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
+    x.price = { ...p, currency: s(p.currency), min: n(p.min), max: n(p.max), per: s(p.per), text: s(p.text) };
+  }
   if (store === 'nails') {
     if (x.color && !Object.prototype.hasOwnProperty.call(NAIL_COLORS, x.color)) x.color = '';
     if ('colors' in x) x.colors = Array.isArray(x.colors) ? x.colors.filter((c) => isObj(c) && /^#[0-9a-f]{6}$/i.test(c.hex)) : [];
@@ -473,8 +508,11 @@ export function cleanBackup(data) {
   if (!isObj(data) || data.app !== 'zhongcao') throw new Error('这不是种草本的备份文件');
   let skipped = 0;
   const parts = partNo(data.parts, 999) || 1;
-  const out = { images: [], at: numOrNull(data.at), parts, part: partNo(data.part, parts) || 1 };
-  if (parts > 1 && !out.at) { out.parts = 1; out.part = 1; } // parts can't be matched up without the backup's time
+  const out = { images: [], at: numOrNull(data.at), parts, part: partNo(data.part, parts) };
+  // Without the backup's time parts can't be matched up, and a part number that doesn't fit can't be trusted:
+  // either way treat the file as a whole backup on its own, so it can't fake which parts are in.
+  if (parts > 1 && (!out.at || !out.part)) out.parts = 1;
+  if (out.parts === 1) out.part = 1;
   for (const im of Array.isArray(data.images) ? data.images : []) {
     if (!isObj(im) || !isId(im.id) || typeof im.full !== 'string' || !IMAGE_DATA.test(im.full)) { skipped++; continue; }
     out.images.push({ id: im.id, w: numOrNull(im.w), h: numOrNull(im.h), at: numOrNull(im.at), full: im.full, thumb: typeof im.thumb === 'string' && IMAGE_DATA.test(im.thumb) ? im.thumb : '' });

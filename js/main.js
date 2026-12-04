@@ -6,10 +6,10 @@ import * as food from './food.js';
 import * as nails from './nails.js';
 import * as edits from './edits.js';
 import { CFG } from './config.js';
-import { fmtBytes, firstUrl, linkKind, cleanBackup, isoDate, backupName, missingParts, BACKUP_STORES, BACKUP_MAX_BYTES, BACKUP_PART_BYTES } from './logic.js';
+import { fmtBytes, firstUrl, linkKind, cleanBackup, isoDate, backupName, rememberPart, splitReport, BACKUP_STORES, BACKUP_MAX_BYTES, BACKUP_MAX_FILES, BACKUP_PART_BYTES } from './logic.js';
 import { $, $$, esc, toast, busy, confirmBox, openSheet, layerCount } from './ui.js';
 
-const VERSION = '76c7f26835';
+const VERSION = 'eb5d43db61';
 const TABS = { food, nails, edits };
 const mounted = new Set();
 let current = '';
@@ -73,7 +73,7 @@ async function settings(node) {
       <p class="hint">所有记录和图片都只存在这台手机的这个 App 里。换手机或删掉 App 前，记得导出备份。</p>
       <p>已用空间：${est ? fmtBytes(est.usage) : '—'}${persisted ? ' · 已锁定不被清理' : ''}　上次备份：${last ? new Date(last).toLocaleDateString() : '从未'}</p>
       <div class="row gap"><button class="btn ghost grow" data-a="export">导出备份</button><button class="btn ghost grow" data-a="import">导入备份</button></div></section>
-    <section class="box"><h3>ℹ️ 关于</h3><p class="hint">种草本 v${esc(VERSION)} · 地图数据 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · 路线 OSRM${CFG.helper ? '' : ' · ⚠️ 链接读取服务未设置'}</p>
+    <section class="box"><h3>ℹ️ 关于</h3><p class="hint">种草本 v${esc(VERSION)} · 地图数据 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · 地址搜索 Photon（komoot）/ Nominatim · 路线 OSRM${CFG.helper ? '' : ' · ⚠️ 链接读取服务未设置'}</p>
       <button class="link-btn" data-a="howto">怎么从小红书 / IG 加进来？</button></section>`;
   let shown = pick;
   node.onclick = async (e) => {
@@ -205,6 +205,12 @@ async function exportBackup(done) {
           if (done) done();
         } catch (err) { if (err.name !== 'AbortError') toast(`保存失败：${err.message}`, 4000); }
       };
+    }, {
+      // Closed after saving only some parts: the backup is not complete, and the user may not realise it.
+      onClose: () => {
+        const left = out.filter((x) => !x.saved).length;
+        if (left && left < total) toast(`备份没有完成：还有 ${left} 份没保存。少了这几份，换手机时会缺照片。请重新导出备份。`, 6000);
+      },
     });
   } catch (e) {
     w.done();
@@ -221,13 +227,27 @@ function importBackup() {
     const files = [...input.files];
     if (!files.length) return;
     const many = files.length > 1;
-    if (!await confirmBox(`${many ? `导入这 ${files.length} 个备份文件？` : ''}导入会把备份里的记录加进来（同一条会被备份覆盖），继续？`, '导入')) return;
+    // Say what's wrong with the files before asking, not after the user has said yes.
+    if (files.length > BACKUP_MAX_FILES) { toast(`一次最多导入 ${BACKUP_MAX_FILES} 个文件，你选了 ${files.length} 个。请分几次导入，App 会记住已经导过哪几份。`, 6000); return; }
     const big = files.find((f) => f.size > BACKUP_MAX_BYTES);
     if (big) { toast(`${many ? `「${big.name}」` : '这个文件'}有 ${fmtBytes(big.size)}，太大了，手机读不动。种草本的备份一般不会超过 ${fmtBytes(BACKUP_MAX_BYTES)}。`, 6000); return; }
+    const total = files.reduce((n, f) => n + f.size, 0);
+    if (!await confirmBox(`${many ? `导入这 ${files.length} 个备份文件（共 ${fmtBytes(total)}）？` : ''}导入会把备份里的记录加进来（同一条会被备份覆盖），继续？`, '导入')) return;
     const w = busy('正在读取备份…');
     let imported = 0;
     let skipped = 0;
-    const split = new Map(); // backup time -> { parts, got: [part numbers] }, for split backups
+    const split = new Map(); // backup time -> { parts, got: [part numbers] }, for split backups picked this time
+    const times = new Set(); // backup times of all files picked, to notice files from different backups
+    // Which parts of a split backup are in: the files may come over several imports. Saved after every file, so a
+    // file that fails halfway through a batch doesn't lose track of the ones before it.
+    let saved = await db.getKv('importParts', null);
+    const report = () => {
+      const left = splitReport(split, saved);
+      if (!left.length) return '';
+      const when = (at) => new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      if (left.length === 1 && times.size === 1) return `这份备份还差第 ${left[0].missing.join('、')} 份文件，缺的照片要等它导入后才会显示`;
+      return `你选的文件来自 ${times.size} 次不同的备份：${left.map((x) => `${when(x.at)} 那份还差第 ${x.missing.join('、')} 份`).join('；')}`;
+    };
     try {
       for (let k = 0; k < files.length; k++) {
         const f = files[k];
@@ -248,30 +268,26 @@ function importBackup() {
         for (const s of STORES) if (data[s].length) await db.putMany(s, data[s]);
         imported++;
         skipped += data.skipped;
+        if (data.at) times.add(data.at);
         if (data.parts > 1) {
           const e = split.get(data.at) || { parts: data.parts, got: [] };
           e.got.push(data.part);
           split.set(data.at, e);
+          const next = rememberPart(saved, data);
+          if (next !== saved) { saved = next; await db.setKv('importParts', saved); }
         }
-      }
-      // Parts of a split backup may come in over several imports: remember which ones are in.
-      let missing = [];
-      if (split.size) {
-        const [at, e] = [...split].pop(); // the newest backup picked, if parts of several were mixed
-        const before = await db.getKv('importParts', null);
-        const got = before && before.at === at ? [...before.got, ...e.got] : e.got;
-        missing = missingParts(e.parts, got);
-        await db.setKv('importParts', missing.length ? { at, got } : null);
       }
       w.done();
       const note = skipped ? `（有 ${skipped} 条内容格式不对，已跳过）` : '';
-      if (missing.length) toast(`已导入 ✓${note} 这份备份还差第 ${missing.join('、')} 份文件，缺的照片要等它导入后才会显示`, 6000);
+      const left = report();
+      if (left) toast(`已导入 ✓${note} ${left}`, 7000);
       else toast(`导入完成 ✓${note}`, skipped ? 3500 : 2000);
-      setTimeout(() => location.reload(), missing.length ? 5500 : skipped ? 2500 : 800);
+      setTimeout(() => location.reload(), left ? 6500 : skipped ? 2500 : 800);
     } catch (e) {
       w.done();
-      toast(`导入失败：${e.message}${imported ? `（前 ${imported} 个文件已导入）` : ''}`, 5000);
-      if (imported) setTimeout(() => location.reload(), 4500);
+      const left = imported ? report() : '';
+      toast(`导入失败：${e.message}${imported ? `（前 ${imported} 个文件已导入${left ? `。${left}` : ''}）` : ''}`, left ? 8000 : 5000);
+      if (imported) setTimeout(() => location.reload(), left ? 7500 : 4500);
     }
   };
   input.click();
